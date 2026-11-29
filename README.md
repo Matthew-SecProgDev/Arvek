@@ -4,18 +4,50 @@
 
 The long-term goal is a general-purpose engine for creating games, particularly fast-paced 3D experiences. Arvek is **under active development** and is not yet ready for building complete games.
 
+## Public repository and development status
+
+Arvek is being rebuilt incrementally from an earlier private engine implementation. Rather than publishing the old code as-is, I am refactoring and migrating its subsystems into this public repository, improving their design and adding tests along the way.
+
+**The capabilities listed below describe the current public implementation.** Other systems from the earlier private implementation including ECS, game-facing rendering APIs, and mesh/material resource handling are being reconsidered and migrated incrementally.
+
 ## Current capabilities
 
-### Core
+### Core and application lifecycle
 
 - Engine initialization and shutdown with explicit lifecycle checks and execution-state handling.
 - Logging and debug assertions.
 - Service registration and lookup, with distinct provider and registrar responsibilities.
+- Engine-owned and game-owned service lifetimes, plus internal non-owning registration for engine-owned services such as `Input`.
 - GLFW-based window management and event handling.
 - An `Application` abstraction with a required `onStart()` callback and an optional `onShutdown()` callback.
-- `ApplicationStartupContext` for controlled access to service registration and lookup during startup.
+- `ApplicationStartupContext` for controlled service registration and lookup during application startup.
 - An engine-controlled event/rendering loop, with graceful exit requests and application lifecycle cleanup.
 - `arvek::runApplication<TApp>()` as a high-level entry point that creates and runs the engine, handles top-level exceptions, and returns a process exit code.
+
+### Time
+
+- Internal `Timer` utility for elapsed-time measurement.
+- Internal `GameTime` for frame delta, accumulated time, unscaled time, time scaling, and frame counting.
+- Frame timing advanced by the engine's application loop.
+- Public `FrameTime` data structure for passing frame timing to future scene updates, with time values expressed in **seconds**.
+- Fixed-step simulation and accumulator-driven updates are **not implemented yet**.
+
+### Input
+
+- GLFW keyboard and mouse event callbacks integrated into the window backend.
+- Keyboard and mouse state tracking for held, pressed, and released states, with pending-event publication at frame boundaries.
+- Mouse cursor position, cursor movement delta, and scroll delta tracking.
+- Arvek-defined `Key` and `MouseButton` identifiers with explicit GLFW translation; the initial supported key/button set is intentionally limited.
+- A public, read-only `Input` facade supporting keyboard, mouse-button, cursor, and scroll queries without exposing GLFW to game code.
+- An engine-owned `Input` instance accessible through `ServiceProvider` during application startup.
+
+### Scene foundation (in progress)
+
+- Public `Scene` lifecycle contract: `onStart(SceneContext&)`, `onUpdate(const FrameTime&)`, and optional `onShutdown()`.
+- `SceneContext` for retrieving services without exposing the engine directly.
+- An internal `SceneManager` that owns one active scene and manages its startup, update, and shutdown, with tests for lifecycle and failure paths.
+- **Not yet integrated into the engine application loop.** Applications cannot yet submit an initial scene through `ApplicationStartupContext`; that is the next development step.
+- Scene transitions, ECS, and gameplay system scheduling are **not implemented yet**.
 
 ### Rendering
 
@@ -29,9 +61,11 @@ The long-term goal is a general-purpose engine for creating games, particularly 
 
 ### Testing
 
-- Automated tests using CTest, including engine lifecycle, services, window-related behavior, and Vulkan subsystems.
+- Automated tests using CTest, including engine/application lifecycle, services, time, keyboard and mouse state, input-code translation, public API contracts, scene interfaces, scene-manager lifecycle, window-related behavior, and Vulkan subsystems.
+- Deterministic state tests for input event publication, held states, short press/release transitions, cursor movement, and scrolling.
+- Service tests covering owned and borrowed registrations, lookup, duplicate rejection, and lifetime behavior.
 - Separate window test fixtures so low-level Vulkan tests do not initialize a competing engine-owned renderer.
-- Manual graphics tests for behavior that requires visual inspection and a Vulkan-capable environment.
+- Manual graphics and input integration checks for behavior requiring a window or visual inspection.
 
 ## Technology stack
 
@@ -41,7 +75,7 @@ The long-term goal is a general-purpose engine for creating games, particularly 
 | Build system | CMake |
 | Primary development platform | Windows / Visual Studio 2022 / MSVC |
 | Graphics API | Vulkan |
-| Windowing | GLFW |
+| Windowing and input backend | GLFW |
 | Logging and formatting | {fmt} |
 | Testing | CTest |
 | Shader compilation | Vulkan SDK tools (`glslc`) |
@@ -83,7 +117,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-**Note:** Some graphics tests are manual and are not necessarily executed by ordinary CTest runs. Check the targets defined in `tests/CMakeLists.txt` and run the relevant manual executables separately. A successful automated test run does not establish that all rendering scenarios have been visually verified.
+**Note:** Some graphics and input tests require manual execution and are not necessarily covered by ordinary CTest runs. Check the targets defined in `tests/CMakeLists.txt` and run relevant manual executables separately. Successful automated tests do not establish that all rendering and platform-event scenarios have been verified.
 
 ## Application API
 
@@ -114,17 +148,42 @@ int main()
 
 `runApplication<TApp>()` manages engine creation, initialization, application execution, shutdown, and top-level exception reporting. The engine runs a continuous event/rendering loop until the window closes or an exit is requested. The default engine renderer clears/presents frames; the example is **not yet a complete game**.
 
+### Accessing input at startup
+
+The engine provides an `Input` service through the existing service provider:
+
+```cpp
+#include <arvek/core/application_startup_context.h>
+#include <arvek/core/service_provider.h>
+#include <arvek/input/input.h>
+
+void MyGame::onStart(arvek::ApplicationStartupContext& context)
+{
+    const auto& input = context.serviceProvider().require<arvek::Input>();
+
+    // Read-only queries are available; onStart executes before
+    // normal per-frame input processing begins.
+    const bool spaceDown = input.isKeyDown(arvek::Key::Space);
+    (void)spaceDown;
+}
+```
+
+`Input` is owned by the engine. A reference obtained from the service provider is **non-owning** and must not be used after the application's engine lifetime ends.
+
 ## Architecture direction
 
 Arvek is being designed around distinct responsibilities:
 
 - **Runtime entry point:** manages engine construction, execution, cleanup, and top-level error reporting.
-- **Engine:** owns the core runtime and renderer, controls subsystem initialization/shutdown, and coordinates the event/rendering loop.
-- **Application:** configures the game during startup; shutdown customization is optional.
-- **Service infrastructure:** separates service registration from service retrieval and controls the lifetime of registered services.
+- **Engine:** owns the core runtime, renderer, window, and input facade; controls subsystem lifetimes and coordinates the event/rendering loop.
+- **Application:** configures the game during startup; shutdown customization is optional. Gameplay updates are intended to run in scenes and systems, not in `Application::onUpdate()`.
+- **Service infrastructure:** separates service registration from retrieval and distinguishes owned services from narrowly controlled non-owning engine-service references.
+- **Time layer:** internal `GameTime` maintains authoritative timing state; public `FrameTime` conveys a snapshot to gameplay code.
+- **Input layer:** GLFW callbacks update internal keyboard/mouse state; game-facing `Input` offers read-only typed queries through a service.
 - **Window layer:** abstracts platform/window operations from higher-level engine code.
+- **Scene layer:** `Scene` and `SceneContext` define the initial gameplay lifecycle contract; the internal `SceneManager` currently manages one scene independently of the engine loop.
 - **VulkanRenderer:** owns low-level Vulkan rendering resources and GPU frame execution.
-- **Future time, input, scene, and system layers:** will measure time, process input, own game worlds and ECS entities/components, and coordinate gameplay behavior without exposing Vulkan implementation details to game code.
+- **Future ECS and system layers:** will manage entities, components, and game logic under engine-controlled scene execution.
 
 ## Roadmap
 
@@ -139,10 +198,15 @@ This is a development direction, **not a release schedule**.
 - [x] Application execution-state handling and expanded lifecycle tests.
 - [x] High-level `runApplication<TApp>()` runtime entry point.
 - [x] Refine `Application` lifecycle (`onStart()` required; `onShutdown()` optional).
-- [ ] Add game timing (frame delta and elapsed time), followed by fixed-step simulation support.
-- [ ] Add input-state tracking and event processing.
-- [ ] Develop ECS, scenes, scene contexts, and system scheduling.
-- [ ] Harden Vulkan synchronization, presentation, resize, and resource lifetime.
+- [x] Add internal timing (`Timer`, `GameTime`) and a public `FrameTime` snapshot.
+- [x] Implement keyboard and mouse input tracking, GLFW translation, read-only `Input`, and engine-service access.
+- [x] Define `Scene` and `SceneContext` interfaces.
+- [x] Implement a minimal, independently tested, single-active-scene `SceneManager`.
+- [ ] Allow applications to submit an initial scene during startup.
+- [ ] Integrate scene startup, frame updates, and shutdown into the engine loop.
+- [ ] Add scene transitions and progressively introduce ECS and gameplay system execution.
+- [ ] Add fixed-timestep simulation when there is a concrete gameplay/physics consumer.
+- [ ] Harden Vulkan synchronization, presentation, resize, and resource lifetimes.
 - [ ] Add a game-facing renderer API and mesh/material/texture submission.
 - [ ] Expand toward gameplay tooling and a broader game engine feature set.
 
@@ -151,9 +215,12 @@ This is a development direction, **not a release schedule**.
 ```text
 Arvek/
 ├── engine/
-│   ├── include/arvek/core/     # Public core and application APIs
+│   ├── include/arvek/
+│   │   ├── core/               # Public application and timing APIs
+│   │   ├── input/              # Public input identifiers and read-only facade
+│   │   └── scene/              # Public scene and scene-context contracts
 │   └── src/
-│       ├── core/               # Engine, services, windowing
+│       ├── core/               # Engine, services, time, input, scene manager
 │       └── rendering/          # Vulkan implementation
 ├── tests/                      # Automated and manual tests
 └── sandbox/                    # Development sandbox
