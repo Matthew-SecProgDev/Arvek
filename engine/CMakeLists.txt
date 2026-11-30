@@ -30,6 +30,7 @@ add_library(ArvekEngine STATIC
     src/core/glfw_input_codes.cpp
     src/core/input.cpp
     src/core/scene_manager.cpp
+    src/core/application_startup_context.cpp
 )
 
 add_library(Arvek::Engine ALIAS ArvekEngine)

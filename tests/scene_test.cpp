@@ -1,8 +1,11 @@
 #include <arvek/scene/scene.h>
 #include <arvek/scene/scene_context.h>
+#include <arvek/core/application_startup_context.h>
 
 #include <type_traits>
 #include <cstdlib>
+#include <memory>
+#include <utility>
 
 namespace
 {
@@ -20,6 +23,14 @@ namespace
             lastDeltaTime_ = time.deltaTime;
         }
     };
+
+    static_assert(std::is_same_v<
+        decltype(
+            std::declval<arvek::ApplicationStartupContext&>()
+            .setInitialScene(std::declval<std::unique_ptr<arvek::Scene>>())
+            ),
+        void>
+        );
 
     static_assert(std::is_abstract_v<arvek::Scene>);
     static_assert(std::has_virtual_destructor_v<arvek::Scene>);
