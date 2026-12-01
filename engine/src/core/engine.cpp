@@ -147,8 +147,9 @@ namespace arvek
         }
         catch (...)
         {
-            // Startup never completed, so onShutdown()
-            // is not called. RAII handles partial startup.
+            // Destroy any submitted scene before releasing the game services it might depend on.
+            context.takeInitialScene().reset();
+
             serviceRegistry_->clearGameServices();
 
             exitRequested_ = false;
