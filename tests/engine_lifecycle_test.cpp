@@ -4,11 +4,15 @@
 #include <arvek/core/application_startup_context.h>
 #include <arvek/core/service_registrar.h>
 #include <arvek/core/service_provider.h>
+#include <arvek/scene/scene.h>
+#include <arvek/scene/scene_context.h>
+#include <arvek/core/frame_time.h>
 
 #include <stdexcept>
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <cstdint>
 
 namespace
 {
@@ -186,12 +190,100 @@ namespace
     public:
         void onStart(arvek::ApplicationStartupContext& context) override
         {
-            // The test harness requests exit so that
-            // the rendering loop does not block.
+            // The test harness requests exit so that the rendering loop does not block.
             TestEnvironment::engine->requestExit();
         }
 
         // No onShutdown() override.
+    };
+
+    struct SceneLifecycleProbe
+    {
+        enum class Failure
+        {
+            Startup,
+            Update,
+            Shutdown
+        };
+
+        static inline Failure failure = Failure::Startup;
+
+        static inline int starts = 0;
+        static inline int updates = 0;
+        static inline int shutdowns = 0;
+        static inline int destructions = 0;
+        static inline int applicationShutdowns = 0;
+
+        static inline bool receivedFrameTime = false;
+
+        static void reset(Failure mode)
+        {
+            failure = mode;
+            starts = 0;
+            updates = 0;
+            shutdowns = 0;
+            destructions = 0;
+            applicationShutdowns = 0;
+            receivedFrameTime = false;
+        }
+    };
+
+    class LifecycleTestScene final : public arvek::Scene
+    {
+    public:
+        ~LifecycleTestScene() override
+        {
+            ++SceneLifecycleProbe::destructions;
+        }
+
+        void onStart(arvek::SceneContext&) override
+        {
+            ++SceneLifecycleProbe::starts;
+
+            if (SceneLifecycleProbe::failure == SceneLifecycleProbe::Failure::Startup)
+            {
+                throw std::runtime_error("Scene startup failure!");
+            }
+        }
+
+        void onUpdate(const arvek::FrameTime& time) override
+        {
+            ++SceneLifecycleProbe::updates;
+
+            SceneLifecycleProbe::receivedFrameTime = time.frameIndex > 0 && time.deltaTime >= 0.0;
+
+            if (SceneLifecycleProbe::failure == SceneLifecycleProbe::Failure::Update)
+            {
+                throw std::runtime_error("Scene update failure!");
+            }
+
+            // End the test without relying on user input.
+            TestEnvironment::engine->requestExit();
+        }
+
+        void onShutdown() override
+        {
+            ++SceneLifecycleProbe::shutdowns;
+
+            if (SceneLifecycleProbe::failure == SceneLifecycleProbe::Failure::Shutdown)
+            {
+                throw std::runtime_error("Scene shutdown failure!");
+            }
+        }
+    };
+
+    class SceneLifecycleTestGame final : public arvek::Application
+    {
+    public:
+        void onStart(arvek::ApplicationStartupContext& context) override
+        {
+            context.setInitialScene(std::make_unique<LifecycleTestScene>());
+        }
+
+        void onShutdown() override
+        {
+            ++SceneLifecycleProbe::applicationShutdowns;
+        }
     };
 }
 
@@ -373,13 +465,100 @@ int main()
         TestEnvironment::reset(engine);
         engine.run<ApplicationWithoutShutdown>();
 
-        // 12. Normal engine shutdown.
+        //12. Test scene failures and engine recovery
+        {
+            const auto verifySceneFailure = [&](SceneLifecycleProbe::Failure failure)
+                {
+                    using Probe = SceneLifecycleProbe;
+
+                    TestEnvironment::reset(engine);
+                    Probe::reset(failure);
+
+                    bool exceptionCaught = false;
+
+                    try
+                    {
+                        engine.run<SceneLifecycleTestGame>();
+                    }
+                    catch (const std::runtime_error&)
+                    {
+                        exceptionCaught = true;
+                    }
+
+                    check(
+                        exceptionCaught,
+                        "Expected scene exception was not propagated."
+                    );
+
+                    check(
+                        Probe::starts == 1,
+                        "Scene must start exactly once."
+                    );
+
+                    check(
+                        Probe::destructions == 1,
+                        "Scene must be destroyed exactly once."
+                    );
+
+                    check(
+                        Probe::applicationShutdowns == 1,
+                        "Application shutdown was not called."
+                    );
+
+                    if (failure == Probe::Failure::Startup)
+                    {
+                        check(
+                            Probe::updates == 0,
+                            "Failed scene startup reached update."
+                        );
+
+                        check(
+                            Probe::shutdowns == 0,
+                            "Incomplete scene startup invoked shutdown."
+                        );
+                    }
+                    else
+                    {
+                        check(
+                            Probe::updates == 1,
+                            "Scene update count is incorrect."
+                        );
+
+                        check(
+                            Probe::shutdowns == 1,
+                            "Scene shutdown count is incorrect."
+                        );
+
+                        check(
+                            Probe::receivedFrameTime,
+                            "Scene did not receive valid frame timing."
+                        );
+                    }
+
+                    // An exception must not permanently leave Engine in its Running state.
+                    TestEnvironment::reset(engine);
+                    engine.run<ExitOnStartGame>();
+
+                    check(
+                        TestEnvironment::startCount == 1 && TestEnvironment::shutdownCount == 1,
+                        "Engine could not run after scene failure."
+                    );
+                };
+
+            verifySceneFailure(SceneLifecycleProbe::Failure::Startup);
+
+            verifySceneFailure(SceneLifecycleProbe::Failure::Update);
+
+            verifySceneFailure(SceneLifecycleProbe::Failure::Shutdown);
+        }
+
+        // 13. Normal engine shutdown.
         engine.shutdown();
 
         // Repeated shutdown must be safe.
         engine.shutdown();
 
-        // 13. Window access after shutdown fails.
+        // 14. Window access after shutdown fails.
         bool windowAccessRejected{ false };
 
         try
@@ -396,7 +575,7 @@ int main()
             "Window access after shutdown was not rejected!"
         );
 
-        // 14. Running after shutdown fails.
+        // 15. Running after shutdown fails.
         bool runAfterShutdownRejected{ false };
 
         try
@@ -413,7 +592,7 @@ int main()
             "Run after shutdown was not rejected!"
         );
 
-        // 15. Reinitialization after shutdown fails.
+        // 16. Reinitialization after shutdown fails.
         bool reinitializationRejected{ false };
 
         try

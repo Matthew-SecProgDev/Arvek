@@ -77,6 +77,70 @@ namespace
     private:
         bool& destroyed_;
     };
+
+    class ThrowOnUpdateScene final : public arvek::Scene
+    {
+    public:
+        explicit ThrowOnUpdateScene(SceneEvents& events) : events_(events)
+        {
+        }
+
+        ~ThrowOnUpdateScene() override
+        {
+            events_.calls.push_back(4);
+        }
+
+        void onStart(arvek::SceneContext&) override
+        {
+            events_.calls.push_back(1);
+        }
+
+        void onUpdate(const arvek::FrameTime&) override
+        {
+            events_.calls.push_back(2);
+            throw std::runtime_error("Update failed!");
+        }
+
+        void onShutdown() override
+        {
+            events_.calls.push_back(3);
+        }
+
+    private:
+        SceneEvents& events_;
+    };
+
+    class ThrowOnShutdownScene final : public arvek::Scene
+    {
+    public:
+        explicit ThrowOnShutdownScene(SceneEvents& events) : events_(events)
+        {
+        }
+
+        ~ThrowOnShutdownScene() override
+        {
+            events_.calls.push_back(4);
+        }
+
+        void onStart(arvek::SceneContext&) override
+        {
+            events_.calls.push_back(1);
+        }
+
+        void onUpdate(const arvek::FrameTime&) override
+        {
+            events_.calls.push_back(2);
+        }
+
+        void onShutdown() override
+        {
+            events_.calls.push_back(3);
+            throw std::runtime_error("Shutdown failed!");
+        }
+
+    private:
+        SceneEvents& events_;
+    };
 }
 
 int main()
@@ -200,6 +264,76 @@ int main()
         secondEvents.calls == std::vector<int>({ 1, 2, 3, 4 }),
         "Scene lifecycle order is incorrect."
     );
+
+    {
+        SceneEvents throwEvents;
+        SceneManager testManager(provider);
+
+        testManager.start(
+            std::make_unique<ThrowOnUpdateScene>(throwEvents)
+        );
+
+        bool updateFailed = false;
+
+        try
+        {
+            testManager.update(time);
+        }
+        catch (const std::runtime_error&)
+        {
+            updateFailed = true;
+        }
+
+        check(
+            updateFailed,
+            "Scene update exception was not propagated."
+        );
+
+        check(
+            testManager.hasActiveScene(),
+            "Scene was unexpectedly removed after update failure."
+        );
+
+        testManager.stop();
+
+        check(
+            throwEvents.calls == std::vector<int>({ 1, 2, 3, 4 }),
+            "Incorrect lifecycle after update failure."
+        );
+    }
+
+    {
+        SceneEvents throwEvents;
+        SceneManager testManager(provider);
+
+        testManager.start(
+            std::make_unique<ThrowOnShutdownScene>(throwEvents)
+        );
+
+        bool shutdownFailed = false;
+
+        try
+        {
+            testManager.stop();
+        }
+        catch (const std::runtime_error&)
+        {
+            shutdownFailed = true;
+        }
+
+        check(
+            shutdownFailed,
+            "Scene shutdown exception was not propagated.");
+
+        check(
+            !testManager.hasActiveScene(),
+            "Failed shutdown left a scene active.");
+
+        check(
+            throwEvents.calls == std::vector<int>({ 1, 3, 4 }),
+            "Scene was not destroyed after shutdown failure."
+        );
+    }
 
     return EXIT_SUCCESS;
 }
