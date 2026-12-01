@@ -13,11 +13,15 @@
 #include <arvek/core/service_provider.h>
 #include "game_time.h"
 #include <arvek/input/input.h>
+#include <arvek/core/frame_time.h>
+#include "scene_manager.h"
 
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <chrono>
+#include <exception>
+#include <utility>
 
 namespace arvek
 {
@@ -153,12 +157,22 @@ namespace arvek
             throw;
         }
 
+        SceneManager sceneManager(provider);
+
         // Preserve the first failure, even if shutdown
         // subsequently throws another exception.
         std::exception_ptr failure;
 
         try
         {
+            // Transfer the initial scene to SceneManager.
+            auto initialScene = context.takeInitialScene();
+
+            if (initialScene)
+            {
+                sceneManager.start(std::move(initialScene));
+            }
+
             using Clock = std::chrono::steady_clock;
 
             // Create the timing state for this execution session.
@@ -181,9 +195,19 @@ namespace arvek
 
                 previousFrameTime = currentFrameTime;
 
-                // Update the engine's authoritative
-                // timing state for this execution session.
+                // Update the engine's authoritative timing state for this execution session.
                 gameTime.advance(realDeltaSeconds);
+
+                const FrameTime frameTime{
+                    gameTime.deltaTime(),
+                    gameTime.unscaledDeltaTime(),
+                    gameTime.totalTime(),
+                    gameTime.unscaledTotalTime(),
+                    gameTime.frameCount()
+                };
+
+                // The engine controls scene updates.
+                sceneManager.update(frameTime);
 
                 // Future:
                 // Update active scenes and systems.
@@ -202,7 +226,20 @@ namespace arvek
             failure = std::current_exception();
         }
 
-        // This runs even if the frame loop threw.
+        // Stop the scene while game and engine services are still available.
+        try
+        {
+            sceneManager.stop();
+        }
+        catch (...)
+        {
+            if (!failure)
+            {
+                failure = std::current_exception();
+            }
+        }
+
+        // The application shuts down after its scene.
         try
         {
             app.onShutdown();
