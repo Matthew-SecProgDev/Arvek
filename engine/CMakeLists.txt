@@ -31,6 +31,7 @@ add_library(ArvekEngine STATIC
     src/core/input.cpp
     src/core/scene_manager.cpp
     src/core/application_startup_context.cpp
+    src/core/scene_context.cpp
 )
 
 add_library(Arvek::Engine ALIAS ArvekEngine)

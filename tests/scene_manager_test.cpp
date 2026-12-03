@@ -141,6 +141,64 @@ namespace
     private:
         SceneEvents& events_;
     };
+
+    class PendingTestScene final : public arvek::Scene
+    {
+    public:
+        explicit PendingTestScene(bool& destroyed)
+            : destroyed_(destroyed)
+        {
+        }
+
+        ~PendingTestScene() override
+        {
+            destroyed_ = true;
+        }
+
+        void onStart(arvek::SceneContext&) override
+        {
+        }
+
+        void onUpdate(const arvek::FrameTime&) override
+        {
+        }
+
+    private:
+        bool& destroyed_;
+    };
+
+    class TransitionRequestScene final : public arvek::Scene
+    {
+    public:
+        explicit TransitionRequestScene(bool& nextSceneDestroyed)
+            : nextSceneDestroyed_(nextSceneDestroyed)
+        {
+        }
+
+        void onStart(arvek::SceneContext& context) override
+        {
+            context_ = &context;
+        }
+
+        void onUpdate(const arvek::FrameTime&) override
+        {
+            if (!requested_)
+            {
+                context_->requestSceneChange(
+                    std::make_unique<PendingTestScene>(
+                        nextSceneDestroyed_
+                    )
+                );
+
+                requested_ = true;
+            }
+        }
+
+    private:
+        arvek::SceneContext* context_{ nullptr };
+        bool& nextSceneDestroyed_;
+        bool requested_{ false };
+    };
 }
 
 int main()
@@ -163,22 +221,24 @@ int main()
     manager.update(time);
     manager.stop();
 
-    // Null scenes must be rejected.
-    bool nullRejected = false;
-
-    try
     {
-        manager.start(nullptr);
-    }
-    catch (const std::invalid_argument&)
-    {
-        nullRejected = true;
-    }
+        // Null scenes must be rejected.
+        bool nullRejected = false;
 
-    check(
-        nullRejected,
-        "Null scene was accepted."
-    );
+        try
+        {
+            manager.start(nullptr);
+        }
+        catch (const std::invalid_argument&)
+        {
+            nullRejected = true;
+        }
+
+        check(
+            nullRejected,
+            "Null scene was accepted."
+        );
+    }
 
     // Test normal lifecycle.
     SceneEvents events;
@@ -193,22 +253,24 @@ int main()
     manager.update(time);
     manager.update(time);
 
-    // Starting another scene must fail.
-    bool duplicateRejected = false;
-
-    try
     {
-        manager.start(std::make_unique<TestScene>(events));
-    }
-    catch (const std::logic_error&)
-    {
-        duplicateRejected = true;
-    }
+        // Starting another scene must fail.
+        bool duplicateRejected = false;
 
-    check(
-        duplicateRejected,
-        "Second scene was accepted."
-    );
+        try
+        {
+            manager.start(std::make_unique<TestScene>(events));
+        }
+        catch (const std::logic_error&)
+        {
+            duplicateRejected = true;
+        }
+
+        check(
+            duplicateRejected,
+            "Second scene was accepted."
+        );
+    }
 
     // The rejected scene was destroyed, so clear
     // that event before checking the active lifecycle.
@@ -332,6 +394,101 @@ int main()
         check(
             throwEvents.calls == std::vector<int>({ 1, 3, 4 }),
             "Scene was not destroyed after shutdown failure."
+        );
+    }
+
+    {
+        bool pendingDestroyed = false;
+
+        SceneManager testManager(provider);
+
+        testManager.start(
+            std::make_unique<TransitionRequestScene>(
+                pendingDestroyed
+            )
+        );
+
+        testManager.update(time);
+
+        check(
+            testManager.hasActiveScene(),
+            "Active scene was lost after transition request."
+        );
+
+        check(
+            !pendingDestroyed,
+            "Pending scene was destroyed prematurely."
+        );
+
+        testManager.stop();
+
+        check(
+            pendingDestroyed,
+            "Pending scene was not destroyed on stop."
+        );
+
+        check(
+            !testManager.hasActiveScene(),
+            "Scene remained active after stop."
+        );
+    }
+
+    {
+        SceneManager testManager(provider);
+
+        bool nullRejected = false;
+
+        try
+        {
+            testManager.requestSceneChange(nullptr);
+        }
+        catch (const std::invalid_argument&)
+        {
+            nullRejected = true;
+        }
+
+        check(nullRejected, "Null transition was accepted.");
+
+        bool firstDestroyed = false;
+        bool secondDestroyed = false;
+
+        testManager.requestSceneChange(
+            std::make_unique<PendingTestScene>(firstDestroyed)
+        );
+
+        bool duplicateRejected = false;
+
+        try
+        {
+            testManager.requestSceneChange(
+                std::make_unique<PendingTestScene>(secondDestroyed)
+            );
+        }
+        catch (const std::logic_error&)
+        {
+            duplicateRejected = true;
+        }
+
+        check(
+            duplicateRejected,
+            "Duplicate transition was accepted."
+        );
+
+        check(
+            secondDestroyed,
+            "Rejected scene was not destroyed."
+        );
+
+        check(
+            !firstDestroyed,
+            "First pending scene was lost."
+        );
+
+        testManager.stop();
+
+        check(
+            firstDestroyed,
+            "Pending scene was not cleaned up."
         );
     }
 

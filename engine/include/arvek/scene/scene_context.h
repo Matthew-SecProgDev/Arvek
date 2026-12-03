@@ -1,9 +1,12 @@
 #pragma once
 
+#include <memory>
+
 namespace arvek
 {
     class SceneManager;
     class ServiceProvider;
+    class Scene;
 
     class SceneContext final
     {
@@ -12,19 +15,16 @@ namespace arvek
         SceneContext& operator=(const SceneContext&) = delete;
 
         [[nodiscard]]
-        ServiceProvider& serviceProvider() const noexcept
-        {
-            return provider_;
-        }
+        ServiceProvider& serviceProvider() const noexcept;
+
+        void requestSceneChange(std::unique_ptr<Scene> scene);
 
     private:
         friend class SceneManager;
 
-        explicit SceneContext(ServiceProvider& provider) noexcept
-            : provider_(provider)
-        {
-        }
+        SceneContext(ServiceProvider& provider, SceneManager& manager) noexcept;
 
         ServiceProvider& provider_;
+        SceneManager& manager_;
     };
 }

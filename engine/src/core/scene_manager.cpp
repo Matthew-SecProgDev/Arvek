@@ -8,7 +8,7 @@
 namespace arvek
 {
     SceneManager::SceneManager(ServiceProvider& provider) noexcept
-        : context_(provider)
+        : context_(provider, *this)
     {
     }
 
@@ -55,6 +55,9 @@ namespace arvek
 
     void SceneManager::stop()
     {
+        // A pending scene must never be activated after this manager is stopped.
+        pendingScene_.reset();
+
         if (!activeScene_)
         {
             return;
@@ -69,5 +72,20 @@ namespace arvek
     bool SceneManager::hasActiveScene() const noexcept
     {
         return activeScene_ != nullptr;
+    }
+
+    void SceneManager::requestSceneChange(std::unique_ptr<Scene> scene)
+    {
+        if (!scene)
+        {
+            throw std::invalid_argument("Cannot request a null scene!");
+        }
+
+        if (pendingScene_)
+        {
+            throw std::logic_error("A scene transition is already pending!");
+        }
+
+        pendingScene_ = std::move(scene);
     }
 }

@@ -25,8 +25,11 @@ namespace arvek
         [[nodiscard]]
         bool hasActiveScene() const noexcept;
 
+        void requestSceneChange(std::unique_ptr<Scene> scene);
+
     private:
         SceneContext context_;
         std::unique_ptr<Scene> activeScene_;
+        std::unique_ptr<Scene> pendingScene_;
     };
 }
