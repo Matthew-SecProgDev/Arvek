@@ -7,6 +7,7 @@
 #include <arvek/scene/scene.h>
 #include <arvek/scene/scene_context.h>
 #include <arvek/core/frame_time.h>
+#include <arvek/rendering/render_context.h>
 
 #include <stdexcept>
 #include <cstdlib>
@@ -403,6 +404,93 @@ namespace
             TransitionProbe::events.push_back(30);
         }
     };
+
+    struct RenderingProbe
+    {
+        static inline int starts = 0;
+        static inline int updates = 0;
+        static inline int renders = 0;
+        static inline int shutdowns = 0;
+        static inline int destructions = 0;
+        static inline int applicationShutdowns = 0;
+
+        static inline bool throwOnRender = false;
+
+        static void reset(bool shouldThrow = false)
+        {
+            starts = 0;
+            updates = 0;
+            renders = 0;
+            shutdowns = 0;
+            destructions = 0;
+            applicationShutdowns = 0;
+            throwOnRender = shouldThrow;
+        }
+    };
+
+    class EngineRenderingTestScene final : public arvek::Scene
+    {
+    public:
+        ~EngineRenderingTestScene() override
+        {
+            ++RenderingProbe::destructions;
+        }
+
+        void onStart(arvek::SceneContext&) override
+        {
+            ++RenderingProbe::starts;
+        }
+
+        void onUpdate(const arvek::FrameTime&) override
+        {
+            ++RenderingProbe::updates;
+
+            // Allow one frame to render, then exit during the second update.
+            if (RenderingProbe::updates == 2)
+            {
+                TestEnvironment::engine->requestExit();
+            }
+        }
+
+        void onRender(arvek::RenderContext& context) override
+        {
+            ++RenderingProbe::renders;
+
+            if (RenderingProbe::throwOnRender)
+            {
+                throw std::runtime_error("Expected scene render failure!");
+            }
+
+            arvek::ColoredQuadCommand quad{};
+            quad.x = 10.0f;
+            quad.y = 20.0f;
+            quad.width = 32.0f;
+            quad.height = 32.0f;
+
+            context.drawQuad(quad);
+        }
+
+        void onShutdown() override
+        {
+            ++RenderingProbe::shutdowns;
+        }
+    };
+
+    class EngineRenderingTestGame final : public arvek::Application
+    {
+    public:
+        void onStart(arvek::ApplicationStartupContext& context) override
+        {
+            context.setInitialScene(
+                std::make_unique<EngineRenderingTestScene>()
+            );
+        }
+
+        void onShutdown() override
+        {
+            ++RenderingProbe::applicationShutdowns;
+        }
+    };
 }
 
 int main()
@@ -727,6 +815,94 @@ int main()
             verifyTransition(Mode::OutgoingShutdownFailure,
                 { 11, 12, 13, 14, 24, 30 },
                 "Expected outgoing transition shutdown failure!");
+        }
+
+        // Verify that Engine invokes Scene::onRender().
+        {
+            TestEnvironment::reset(engine);
+            RenderingProbe::reset();
+
+            engine.run<EngineRenderingTestGame>();
+
+            check(RenderingProbe::starts == 1,
+                "Rendering test scene did not start."
+            );
+
+            check(RenderingProbe::updates == 2,
+                "Scene update count was incorrect."
+            );
+
+            check(RenderingProbe::renders == 1,
+                "Scene rendering callback count was incorrect."
+            );
+
+            check(RenderingProbe::shutdowns == 1,
+                "Rendering test scene did not shut down."
+            );
+
+            check(RenderingProbe::destructions == 1,
+                "Rendering test scene was not destroyed."
+            );
+
+            check(RenderingProbe::applicationShutdowns == 1,
+                "Application shutdown was not called."
+            );
+        }
+
+        // Verify cleanup when Scene::onRender() throws.
+        {
+            TestEnvironment::reset(engine);
+            RenderingProbe::reset(true);
+
+            bool exceptionCaught = false;
+
+            try
+            {
+                engine.run<EngineRenderingTestGame>();
+            }
+            catch (const std::runtime_error& exception)
+            {
+                exceptionCaught = std::string(exception.what()) ==
+                    "Expected scene render failure!";
+            }
+
+            check(exceptionCaught,
+                "Scene rendering exception was not propagated."
+            );
+
+            check(RenderingProbe::starts == 1,
+                "Rendering failure scene did not start."
+            );
+
+            check(RenderingProbe::updates == 1,
+                "Unexpected update count after rendering failure."
+            );
+
+            check(RenderingProbe::renders == 1,
+                "Rendering failure callback count is incorrect."
+            );
+
+            check(RenderingProbe::shutdowns == 1,
+                "Scene was not shut down after rendering failure."
+            );
+
+            check(RenderingProbe::destructions == 1,
+                "Scene was not destroyed after rendering failure."
+            );
+
+            check(RenderingProbe::applicationShutdowns == 1,
+                "Application shutdown was skipped."
+            );
+
+            // Verify that the Engine returned to a reusable state.
+            TestEnvironment::reset(engine);
+            engine.run<ExitOnStartGame>();
+
+            check(
+                TestEnvironment::startCount == 1 &&
+                TestEnvironment::shutdownCount == 1,
+                "Engine could not recover after rendering failure."
+            );
         }
 
         // 13. Normal engine shutdown.

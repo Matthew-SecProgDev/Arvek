@@ -15,6 +15,7 @@
 #include <arvek/input/input.h>
 #include <arvek/core/frame_time.h>
 #include "scene_manager.h"
+#include "../rendering/render_submission_queue.h"
 
 #include <cstdint>
 #include <memory>
@@ -160,6 +161,9 @@ namespace arvek
 
         SceneManager sceneManager(provider);
 
+        // This queue belongs to the runApplication(), not to an individual scene
+        RenderSubmissionQueue renderQueue;
+
         // Preserve the first failure, even if shutdown
         // subsequently throws another exception.
         std::exception_ptr failure;
@@ -225,13 +229,39 @@ namespace arvek
                 // Process the pending transition only if the application is continuing.
                 sceneManager.processPendingSceneChange();
 
-                // Future:
-                // Update active scenes and systems.
-                // Execute fixed-step simulation.
-                // Prepare rendering submissions.
+                // A transition's onStart() may also request an exit.
+                if (exitRequested_ || window_->shouldClose())
+                {
+                    break;
+                }
 
-                // Preserve existing renderer behavior.
-                if (!renderer_->drawFrame())
+                // Begin collecting this frame's rendering commands.
+                auto renderContext = renderQueue.beginFrame();
+
+                try
+                {
+                    sceneManager.render(renderContext);
+                }
+                catch (...)
+                {
+                    // Close the submission phase even if onRender() throws.
+                    // Discard its incomplete commands.
+                    renderQueue.endFrame();
+                    renderQueue.clear();
+
+                    throw;
+                }
+
+                // The scene must not submit more commands after this.
+                renderQueue.endFrame();
+
+                // Preserve the existing renderer behavior.
+                const bool frameRendered = renderer_->drawFrame();
+
+                // Discard submissions from this frame.
+                renderQueue.clear();
+
+                if (!frameRendered)
                 {
                     requestExit();
                 }
