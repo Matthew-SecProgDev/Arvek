@@ -174,6 +174,10 @@ namespace arvek
                 sceneManager.start(std::move(initialScene));
             }
 
+            // Process one transition requested during initial scene startup,
+            // before the first scene update.
+            sceneManager.processPendingSceneChange();
+
             using Clock = std::chrono::steady_clock;
 
             // Create the timing state for this execution session.
@@ -209,6 +213,10 @@ namespace arvek
 
                 // The engine controls scene updates.
                 sceneManager.update(frameTime);
+
+                // The current scene's update has returned,
+                // so it is safe to process a requested transition.
+                sceneManager.processPendingSceneChange();
 
                 // Future:
                 // Update active scenes and systems.
