@@ -231,6 +231,79 @@ namespace
         std::vector<int>& events_;
         int id_;
     };
+
+    class ChainedStartupScene final : public arvek::Scene
+    {
+    public:
+        explicit ChainedStartupScene(std::vector<int>& events) : events_(events) {}
+
+        ~ChainedStartupScene() override { events_.push_back(24); }
+
+        void onStart(arvek::SceneContext& context) override
+        {
+            events_.push_back(21);
+            context.requestSceneChange(std::make_unique<TransitionScene>(events_, 3));
+        }
+
+        void onUpdate(const arvek::FrameTime&) override { events_.push_back(22); }
+        void onShutdown() override { events_.push_back(23); }
+
+    private:
+        std::vector<int>& events_;
+    };
+
+    // Verify that onShutdown() is not allowed to schedule new scenes.
+    class ShutdownRequestScene final : public arvek::Scene
+    {
+    public:
+        ShutdownRequestScene(bool& rejected, bool& candidateDestroyed)
+            : rejected_(rejected), candidateDestroyed_(candidateDestroyed) {
+        }
+
+        void onStart(arvek::SceneContext& context) override { context_ = &context; }
+        void onUpdate(const arvek::FrameTime&) override {}
+        void onShutdown() override
+        {
+            try
+            {
+                context_->requestSceneChange(
+                    std::make_unique<PendingTestScene>(candidateDestroyed_));
+            }
+            catch (const std::logic_error&)
+            {
+                rejected_ = true;
+            }
+        }
+
+    private:
+        arvek::SceneContext* context_{ nullptr };
+        bool& rejected_;
+        bool& candidateDestroyed_;
+    };
+
+    // Verify cleanup when a scene requests another scene and then fails to start.
+    class FailingStartupRequestScene final : public arvek::Scene
+    {
+    public:
+        FailingStartupRequestScene(bool& destroyed, bool& candidateDestroyed)
+            : destroyed_(destroyed), candidateDestroyed_(candidateDestroyed) {
+        }
+
+        ~FailingStartupRequestScene() override { destroyed_ = true; }
+
+        void onStart(arvek::SceneContext& context) override
+        {
+            context.requestSceneChange(
+                std::make_unique<PendingTestScene>(candidateDestroyed_));
+            throw std::runtime_error("Expected chained scene startup failure!");
+        }
+
+        void onUpdate(const arvek::FrameTime&) override {}
+
+    private:
+        bool& destroyed_;
+        bool& candidateDestroyed_;
+    };
 }
 
 int main()
@@ -668,6 +741,69 @@ int main()
             incomingEvents == std::vector<int>({ 24 }),
             "Incoming scene should be destroyed without starting."
         );
+    }
+
+    {
+        std::vector<int> calls;
+        SceneManager testManager(provider);
+        testManager.start(std::make_unique<TransitionScene>(calls, 1));
+        testManager.requestSceneChange(std::make_unique<ChainedStartupScene>(calls));
+
+        check(testManager.processPendingSceneChange(), "First transition did not run.");
+        check(calls == std::vector<int>({ 11, 13, 14, 21 }),
+            "Transition from onStart was processed recursively.");
+        check(testManager.hasActiveScene(), "Chained startup scene was not activated.");
+
+        check(testManager.processPendingSceneChange(), "Second transition did not run.");
+        check(calls == std::vector<int>({ 11, 13, 14, 21, 23, 24, 31 }),
+            "Chained transition lifecycle order is incorrect.");
+        check(!testManager.processPendingSceneChange(), "Transition remained pending.");
+
+        testManager.stop();
+        check(calls == std::vector<int>({ 11, 13, 14, 21, 23, 24, 31, 33, 34 }),
+            "Final chained transition cleanup is incorrect.");
+    }
+
+    // onShutdown must not be allowed to submit another transition.
+    {
+        bool rejected = false;
+        bool candidateDestroyed = false;
+        SceneManager testManager(provider);
+        testManager.start(
+            std::make_unique<ShutdownRequestScene>(rejected, candidateDestroyed));
+        testManager.stop();
+
+        check(rejected, "onShutdown transition request was not rejected.");
+        check(candidateDestroyed, "Rejected shutdown-time scene was not destroyed.");
+        check(!testManager.processPendingSceneChange(),
+            "Shutdown-time request left a pending scene.");
+    }
+
+    // Failed incoming onStart must discard any further transition it requested.
+    {
+        bool failedSceneDestroyed = false;
+        bool candidateDestroyed = false;
+        SceneManager testManager(provider);
+        testManager.start(std::make_unique<TestScene>(events));
+        testManager.requestSceneChange(
+            std::make_unique<FailingStartupRequestScene>(
+                failedSceneDestroyed, candidateDestroyed));
+
+        bool failed = false;
+        try
+        {
+            testManager.processPendingSceneChange();
+        }
+        catch (const std::runtime_error&)
+        {
+            failed = true;
+        }
+
+        check(failed, "Incoming startup failure was not propagated.");
+        check(failedSceneDestroyed, "Failed incoming scene survived.");
+        check(candidateDestroyed, "Scene requested by failed startup survived.");
+        check(!testManager.hasActiveScene(), "Failed startup retained an active scene.");
+        check(!testManager.processPendingSceneChange(), "Failed startup retained a pending scene.");
     }
 
     return EXIT_SUCCESS;

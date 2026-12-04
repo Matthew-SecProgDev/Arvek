@@ -214,8 +214,13 @@ namespace arvek
                 // The engine controls scene updates.
                 sceneManager.update(frameTime);
 
-                // The current scene's update has returned,
-                // so it is safe to process a requested transition.
+                // An application exit takes priority over a pending scene transition.
+                if (exitRequested_ || window_->shouldClose())
+                {
+                    break;
+                }
+
+                // Process the pending transition only if the application is continuing.
                 sceneManager.processPendingSceneChange();
 
                 // Future:

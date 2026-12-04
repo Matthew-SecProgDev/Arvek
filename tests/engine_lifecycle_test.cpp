@@ -13,6 +13,8 @@
 #include <iostream>
 #include <memory>
 #include <cstdint>
+#include <vector>
+#include <string>
 
 namespace
 {
@@ -285,6 +287,113 @@ namespace
             ++SceneLifecycleProbe::applicationShutdowns;
         }
     };
+
+    struct TransitionProbe
+    {
+        enum class Mode
+        {
+            DuringUpdate,
+            DuringStartup,
+            ExitPriority,
+            IncomingStartupFailure,
+            OutgoingShutdownFailure
+        };
+
+        static inline Mode mode = Mode::DuringUpdate;
+        static inline std::vector<int> events{};
+
+        static void reset(Mode newMode)
+        {
+            mode = newMode;
+            events.clear();
+        }
+    };
+
+    class IncomingTransitionScene final : public arvek::Scene
+    {
+    public:
+        ~IncomingTransitionScene() override
+        {
+            TransitionProbe::events.push_back(24);
+        }
+
+        void onStart(arvek::SceneContext&) override
+        {
+            TransitionProbe::events.push_back(21);
+            if (TransitionProbe::mode == TransitionProbe::Mode::IncomingStartupFailure)
+            {
+                throw std::runtime_error("Expected incoming transition startup failure!");
+            }
+        }
+
+        void onUpdate(const arvek::FrameTime&) override
+        {
+            TransitionProbe::events.push_back(22);
+            TestEnvironment::engine->requestExit();
+        }
+
+        void onShutdown() override
+        {
+            TransitionProbe::events.push_back(23);
+        }
+    };
+
+    class OutgoingTransitionScene final : public arvek::Scene
+    {
+    public:
+        ~OutgoingTransitionScene() override
+        {
+            TransitionProbe::events.push_back(14);
+        }
+
+        void onStart(arvek::SceneContext& context) override
+        {
+            context_ = &context;
+            TransitionProbe::events.push_back(11);
+
+            if (TransitionProbe::mode == TransitionProbe::Mode::DuringStartup)
+            {
+                context_->requestSceneChange(std::make_unique<IncomingTransitionScene>());
+            }
+        }
+
+        void onUpdate(const arvek::FrameTime&) override
+        {
+            TransitionProbe::events.push_back(12);
+            context_->requestSceneChange(std::make_unique<IncomingTransitionScene>());
+
+            if (TransitionProbe::mode == TransitionProbe::Mode::ExitPriority)
+            {
+                TestEnvironment::engine->requestExit();
+            }
+        }
+
+        void onShutdown() override
+        {
+            TransitionProbe::events.push_back(13);
+            if (TransitionProbe::mode == TransitionProbe::Mode::OutgoingShutdownFailure)
+            {
+                throw std::runtime_error("Expected outgoing transition shutdown failure!");
+            }
+        }
+
+    private:
+        arvek::SceneContext* context_{ nullptr };  // Borrowed from SceneManager.
+    };
+
+    class TransitionLifecycleGame final : public arvek::Application
+    {
+    public:
+        void onStart(arvek::ApplicationStartupContext& context) override
+        {
+            context.setInitialScene(std::make_unique<OutgoingTransitionScene>());
+        }
+
+        void onShutdown() override
+        {
+            TransitionProbe::events.push_back(30);
+        }
+    };
 }
 
 int main()
@@ -550,6 +659,62 @@ int main()
             verifySceneFailure(SceneLifecycleProbe::Failure::Update);
 
             verifySceneFailure(SceneLifecycleProbe::Failure::Shutdown);
+        }
+
+        {
+            using Mode = TransitionProbe::Mode;
+
+            const auto verifyTransition = [&](Mode mode,
+                const std::vector<int>& expectedEvents,
+                const char* expectedError = nullptr)
+                {
+                    TestEnvironment::reset(engine);
+                    TransitionProbe::reset(mode);
+
+                    bool exceptionCaught = false;
+                    try
+                    {
+                        engine.run<TransitionLifecycleGame>();
+                    }
+                    catch (const std::runtime_error& exception)
+                    {
+                        if (!expectedError)
+                        {
+                            throw;
+                        }
+                        exceptionCaught = std::string(exception.what()) == expectedError;
+                    }
+
+                    check(exceptionCaught == (expectedError != nullptr),
+                        "Transition exception propagation was incorrect.");
+                    check(TransitionProbe::events == expectedEvents,
+                        "Engine transition lifecycle events are out of order.");
+
+                    // A failed transition must leave Engine reusable.
+                    TestEnvironment::reset(engine);
+                    engine.run<ExitOnStartGame>();
+                    check(TestEnvironment::startCount == 1 &&
+                        TestEnvironment::shutdownCount == 1,
+                        "Engine failed to recover after a transition test.");
+                };
+
+            verifyTransition(Mode::DuringUpdate,
+                { 11, 12, 13, 14, 21, 22, 23, 24, 30 });
+
+            verifyTransition(Mode::DuringStartup,
+                { 11, 13, 14, 21, 22, 23, 24, 30 });
+
+            // stop() discards the pending scene before shutting down the active one.
+            verifyTransition(Mode::ExitPriority,
+                { 11, 12, 24, 13, 14, 30 });
+
+            verifyTransition(Mode::IncomingStartupFailure,
+                { 11, 12, 13, 14, 21, 24, 30 },
+                "Expected incoming transition startup failure!");
+
+            verifyTransition(Mode::OutgoingShutdownFailure,
+                { 11, 12, 13, 14, 24, 30 },
+                "Expected outgoing transition shutdown failure!");
         }
 
         // 13. Normal engine shutdown.
