@@ -63,6 +63,16 @@ namespace arvek
         activeScene_->onUpdate(time);
     }
 
+    void SceneManager::render(RenderContext& context)
+    {
+        if (!activeScene_)
+        {
+            return;
+        }
+
+        activeScene_->onRender(context);
+    }
+
     bool SceneManager::processPendingSceneChange()
     {
         if (!pendingScene_)

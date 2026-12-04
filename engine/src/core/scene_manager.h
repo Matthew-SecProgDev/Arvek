@@ -8,6 +8,7 @@
 namespace arvek
 {
     class ServiceProvider;
+    class RenderContext;
 
     class SceneManager final
     {
@@ -20,6 +21,7 @@ namespace arvek
 
         void start(std::unique_ptr<Scene> scene);
         void update(const FrameTime& time);
+        void render(RenderContext& context);
         bool processPendingSceneChange(); // Returns true if a pending transition was processed.
         void stop();
 

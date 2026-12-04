@@ -1,6 +1,8 @@
 #include "scene_manager.h"
 #include "service_registry.h"
 #include <arvek/core/service_provider.h>
+#include <arvek/rendering/render_context.h>
+#include "render_submission_queue.h"
 
 #include <cstdlib>
 #include <memory>
@@ -303,6 +305,61 @@ namespace
     private:
         bool& destroyed_;
         bool& candidateDestroyed_;
+    };
+
+    class RenderTestScene final : public arvek::Scene
+    {
+    public:
+        explicit RenderTestScene(std::vector<int>& events,
+            bool throwOnRender = false)
+            : events_(events),
+            throwOnRender_(throwOnRender)
+        {
+        }
+
+        ~RenderTestScene() override
+        {
+            events_.push_back(4);
+        }
+
+        void onStart(arvek::SceneContext&) override
+        {
+            events_.push_back(1);
+        }
+
+        void onUpdate(const arvek::FrameTime&) override
+        {
+            events_.push_back(2);
+        }
+
+        void onRender(arvek::RenderContext& context) override
+        {
+            events_.push_back(5);
+
+            if (throwOnRender_)
+            {
+                throw std::runtime_error(
+                    "Expected scene rendering failure!"
+                );
+            }
+
+            arvek::ColoredQuadCommand quad{};
+            quad.x = 10.0f;
+            quad.y = 20.0f;
+            quad.width = 32.0f;
+            quad.height = 32.0f;
+
+            context.drawQuad(quad);
+        }
+
+        void onShutdown() override
+        {
+            events_.push_back(3);
+        }
+
+    private:
+        std::vector<int>& events_;
+        bool throwOnRender_;
     };
 }
 
@@ -843,6 +900,101 @@ int main()
 
         check(!testManager.processPendingSceneChange(),
             "Failed startup left a pending transition.");
+    }
+
+    // Rendering is forwarded to the active scene.
+    {
+        std::vector<int> renderEvents;
+        SceneManager testManager(provider);
+        RenderSubmissionQueue queue;
+
+        // Rendering without an active scene must be safe.
+        {
+            auto context = queue.beginFrame();
+
+            testManager.render(context);
+
+            check(queue.empty(),
+                "Empty SceneManager submitted rendering commands."
+            );
+
+            queue.endFrame();
+        }
+
+        testManager.start(
+            std::make_unique<RenderTestScene>(renderEvents)
+        );
+
+        testManager.update(time);
+
+        {
+            auto context = queue.beginFrame();
+
+            testManager.render(context);
+
+            check(queue.size() == 1,
+                "Scene rendering did not submit a command."
+            );
+
+            check(queue.commands()[0].x == 10.0f,
+                "Scene submitted incorrect rendering data."
+            );
+
+            queue.endFrame();
+        }
+
+        testManager.stop();
+
+        check(
+            renderEvents == std::vector<int>({ 1, 2, 5, 3, 4 }),
+            "Scene rendering lifecycle order is incorrect."
+        );
+    }
+
+    // A rendering exception propagates without destroying the active scene prematurely.
+    {
+        std::vector<int> renderEvents;
+        SceneManager testManager(provider);
+        RenderSubmissionQueue queue;
+
+        testManager.start(
+            std::make_unique<RenderTestScene>(
+                renderEvents,
+                true
+            )
+        );
+
+        bool renderFailed = false;
+
+        {
+            auto context = queue.beginFrame();
+
+            try
+            {
+                testManager.render(context);
+            }
+            catch (const std::runtime_error&)
+            {
+                renderFailed = true;
+            }
+
+            queue.endFrame();
+        }
+
+        check(renderFailed,
+            "Scene rendering exception was not propagated."
+        );
+
+        check(testManager.hasActiveScene(),
+            "Rendering exception removed the active scene."
+        );
+
+        testManager.stop();
+
+        check(
+            renderEvents == std::vector<int>({ 1, 5, 3, 4 }),
+            "Scene cleanup after rendering failure is incorrect."
+        );
     }
 
     return EXIT_SUCCESS;

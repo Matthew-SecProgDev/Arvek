@@ -5,6 +5,7 @@
 namespace arvek
 {
     class SceneContext;
+    class RenderContext;
 
     class Scene
     {
@@ -17,6 +18,10 @@ namespace arvek
         virtual void onStart(SceneContext& context) = 0;
 
         virtual void onUpdate(const FrameTime& time) = 0;
+
+        virtual void onRender(RenderContext& context)
+        {
+        }
 
         virtual void onShutdown()
         {

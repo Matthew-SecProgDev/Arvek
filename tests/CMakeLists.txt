@@ -748,6 +748,7 @@ target_link_libraries(ArvekSceneManagerTest
 target_include_directories(ArvekSceneManagerTest
     PRIVATE
         ${PROJECT_SOURCE_DIR}/engine/src/core
+        ${PROJECT_SOURCE_DIR}/engine/src/rendering
 )
 
 add_test(
