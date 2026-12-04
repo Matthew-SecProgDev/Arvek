@@ -38,7 +38,17 @@ namespace arvek
             throw std::logic_error("A scene is already active!");
         }
 
-        scene->onStart(context_);
+        try
+        {
+            scene->onStart(context_);
+        }
+        catch (...)
+        {
+            // Discard transitions requested by a scene whose initial startup did not complete.
+            pendingScene_.reset();
+
+            throw;
+        }
 
         activeScene_ = std::move(scene);
     }
@@ -118,10 +128,16 @@ namespace arvek
         try
         {
             scene->onShutdown();
+
+            // Destroy the scene while shuttingDown_ is true.
+            scene.reset();
         }
         catch (...)
         {
+            // If onShutdown() throws, destroy the scene and propagate the original exception.
+            scene.reset();
             shuttingDown_ = false;
+
             throw;
         }
 

@@ -174,9 +174,11 @@ namespace arvek
                 sceneManager.start(std::move(initialScene));
             }
 
-            // Process one transition requested during initial scene startup,
-            // before the first scene update.
-            sceneManager.processPendingSceneChange();
+            // Process a startup-requested transition only if the application is continuing.
+            if (!exitRequested_ && !window_->shouldClose())
+            {
+                sceneManager.processPendingSceneChange();
+            }
 
             using Clock = std::chrono::steady_clock;
 

@@ -806,5 +806,44 @@ int main()
         check(!testManager.processPendingSceneChange(), "Failed startup retained a pending scene.");
     }
 
+    // Failed initial startup must discard pending transitions.
+    {
+        bool failedSceneDestroyed = false;
+        bool candidateDestroyed = false;
+
+        SceneManager testManager(provider);
+
+        bool failed = false;
+
+        try
+        {
+            testManager.start(
+                std::make_unique<FailingStartupRequestScene>(
+                    failedSceneDestroyed,
+                    candidateDestroyed
+                )
+            );
+        }
+        catch (const std::runtime_error&)
+        {
+            failed = true;
+        }
+
+        check(failed,
+            "Initial scene startup failure was not propagated.");
+
+        check(failedSceneDestroyed,
+            "Failed initial scene was not destroyed.");
+
+        check(candidateDestroyed,
+            "Pending scene survived failed initial startup.");
+
+        check(!testManager.hasActiveScene(),
+            "Failed initial scene remained active.");
+
+        check(!testManager.processPendingSceneChange(),
+            "Failed startup left a pending transition.");
+    }
+
     return EXIT_SUCCESS;
 }

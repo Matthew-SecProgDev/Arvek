@@ -296,7 +296,8 @@ namespace
             DuringStartup,
             ExitPriority,
             IncomingStartupFailure,
-            OutgoingShutdownFailure
+            OutgoingShutdownFailure,
+            StartupExitPriority
         };
 
         static inline Mode mode = Mode::DuringUpdate;
@@ -351,9 +352,17 @@ namespace
             context_ = &context;
             TransitionProbe::events.push_back(11);
 
-            if (TransitionProbe::mode == TransitionProbe::Mode::DuringStartup)
+            if (TransitionProbe::mode == TransitionProbe::Mode::DuringStartup ||
+                TransitionProbe::mode == TransitionProbe::Mode::StartupExitPriority)
             {
-                context_->requestSceneChange(std::make_unique<IncomingTransitionScene>());
+                context_->requestSceneChange(
+                    std::make_unique<IncomingTransitionScene>()
+                );
+
+                if (TransitionProbe::mode == TransitionProbe::Mode::StartupExitPriority)
+                {
+                    TestEnvironment::engine->requestExit();
+                }
             }
         }
 
@@ -703,6 +712,9 @@ int main()
 
             verifyTransition(Mode::DuringStartup,
                 { 11, 13, 14, 21, 22, 23, 24, 30 });
+
+            verifyTransition(Mode::StartupExitPriority,
+                { 11, 24, 13, 14, 30 });
 
             // stop() discards the pending scene before shutting down the active one.
             verifyTransition(Mode::ExitPriority,
