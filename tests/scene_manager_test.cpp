@@ -199,6 +199,38 @@ namespace
         bool& nextSceneDestroyed_;
         bool requested_{ false };
     };
+
+    class TransitionScene final : public arvek::Scene
+    {
+    public:
+        TransitionScene(std::vector<int>& events, int id) : events_(events), id_(id)
+        {
+        }
+
+        ~TransitionScene() override
+        {
+            events_.push_back(id_ * 10 + 4);
+        }
+
+        void onStart(arvek::SceneContext&) override
+        {
+            events_.push_back(id_ * 10 + 1);
+        }
+
+        void onUpdate(const arvek::FrameTime&) override
+        {
+            events_.push_back(id_ * 10 + 2);
+        }
+
+        void onShutdown() override
+        {
+            events_.push_back(id_ * 10 + 3);
+        }
+
+    private:
+        std::vector<int>& events_;
+        int id_;
+    };
 }
 
 int main()
@@ -489,6 +521,152 @@ int main()
         check(
             firstDestroyed,
             "Pending scene was not cleaned up."
+        );
+    }
+
+    {
+        std::vector<int> transitionEvents;
+        SceneManager testManager(provider);
+
+        check(
+            !testManager.processPendingSceneChange(),
+            "Empty transition was processed."
+        );
+
+        testManager.start(
+            std::make_unique<TransitionScene>(transitionEvents, 1)
+        );
+
+        testManager.update(time);
+
+        testManager.requestSceneChange(
+            std::make_unique<TransitionScene>(transitionEvents, 2)
+        );
+
+        // Requesting a transition must not immediately shut down the active scene.
+        check(
+            transitionEvents == std::vector<int>({ 11, 12 }),
+            "Transition executed prematurely."
+        );
+
+        check(
+            testManager.processPendingSceneChange(),
+            "Pending transition was not processed."
+        );
+
+        check(
+            transitionEvents == std::vector<int>({ 11, 12, 13, 14, 21 }),
+            "Incorrect scene transition order."
+        );
+
+        testManager.update(time);
+        testManager.stop();
+
+        check(
+            transitionEvents == std::vector<int>(
+                { 11, 12, 13, 14, 21, 22, 23, 24 }
+            ),
+            "Incorrect final scene lifecycle."
+        );
+
+        check(
+            !testManager.hasActiveScene(),
+            "Scene remained active after stop."
+        );
+    }
+
+    {
+        std::vector<int> transitionEvents;
+        bool transitionDestroyed = false;
+
+        SceneManager testManager(provider);
+
+        testManager.start(
+            std::make_unique<TransitionScene>(transitionEvents, 1)
+        );
+
+        testManager.requestSceneChange(std::make_unique<FailingScene>(transitionDestroyed));
+
+        bool failed = false;
+
+        try
+        {
+            testManager.processPendingSceneChange();
+        }
+        catch (const std::runtime_error&)
+        {
+            failed = true;
+        }
+
+        check(
+            failed,
+            "Transition startup failure was not propagated."
+        );
+
+        check(
+            transitionDestroyed,
+            "Failed incoming scene was not destroyed."
+        );
+
+        check(
+            !testManager.hasActiveScene(),
+            "Failed transition left an active scene."
+        );
+
+        check(
+            transitionEvents == std::vector<int>({ 11, 13, 14 }),
+            "Outgoing scene cleanup was incorrect."
+        );
+
+        check(
+            !testManager.processPendingSceneChange(),
+            "Failed transition left a pending scene."
+        );
+    }
+
+    {
+        SceneEvents transitionEvents;
+        std::vector<int> incomingEvents;
+
+        SceneManager testManager(provider);
+
+        testManager.start(
+            std::make_unique<ThrowOnShutdownScene>(transitionEvents)
+        );
+
+        testManager.requestSceneChange(
+            std::make_unique<TransitionScene>(incomingEvents, 2)
+        );
+
+        bool failed = false;
+
+        try
+        {
+            testManager.processPendingSceneChange();
+        }
+        catch (const std::runtime_error&)
+        {
+            failed = true;
+        }
+
+        check(
+            failed,
+            "Outgoing shutdown failure was not propagated."
+        );
+
+        check(
+            !testManager.hasActiveScene(),
+            "Manager retained a scene after failure."
+        );
+
+        check(
+            transitionEvents.calls == std::vector<int>({ 1, 3, 4 }),
+            "Outgoing scene cleanup was incorrect."
+        );
+
+        check(
+            incomingEvents == std::vector<int>({ 24 }),
+            "Incoming scene should be destroyed without starting."
         );
     }
 

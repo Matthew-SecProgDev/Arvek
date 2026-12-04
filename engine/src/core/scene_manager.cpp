@@ -53,6 +53,54 @@ namespace arvek
         activeScene_->onUpdate(time);
     }
 
+    bool SceneManager::processPendingSceneChange()
+    {
+        if (!pendingScene_)
+        {
+            return false;
+        }
+
+        auto nextScene = std::move(pendingScene_);
+
+        if(activeScene_)
+        {
+            shuttingDown_ = true;
+
+            try
+            {
+                activeScene_->onShutdown();
+
+                // Destroy the outgoing scene before starting the next scene.
+                activeScene_.reset();
+            }
+            catch (...)
+            {
+                activeScene_.reset(); // Ensure the failed scene is not retained.
+                shuttingDown_ = false;
+
+                throw;
+            }
+
+            shuttingDown_ = false;
+        }
+
+        try
+        {
+            nextScene->onStart(context_);
+        }
+        catch (...)
+        {
+            // Discard any new transition requested during the failed scene's onStart().
+            pendingScene_.reset();
+
+            throw;
+        }
+
+        activeScene_ = std::move(nextScene);
+
+        return true;
+    }
+
     void SceneManager::stop()
     {
         // A pending scene must never be activated after this manager is stopped.
@@ -63,10 +111,21 @@ namespace arvek
             return;
         }
 
-        // Remove ownership from the manager before invoking user-defined shutdown code.
         auto scene = std::move(activeScene_);
 
-        scene->onShutdown();
+        shuttingDown_ = true;
+
+        try
+        {
+            scene->onShutdown();
+        }
+        catch (...)
+        {
+            shuttingDown_ = false;
+            throw;
+        }
+
+        shuttingDown_ = false;
     }
 
     bool SceneManager::hasActiveScene() const noexcept
@@ -79,6 +138,11 @@ namespace arvek
         if (!scene)
         {
             throw std::invalid_argument("Cannot request a null scene!");
+        }
+
+        if (shuttingDown_)
+        {
+            throw std::logic_error("Cannot request a scene change during shutdown!");
         }
 
         if (pendingScene_)

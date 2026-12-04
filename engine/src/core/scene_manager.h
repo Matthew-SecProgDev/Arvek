@@ -20,6 +20,7 @@ namespace arvek
 
         void start(std::unique_ptr<Scene> scene);
         void update(const FrameTime& time);
+        bool processPendingSceneChange(); // Returns true if a pending transition was processed.
         void stop();
 
         [[nodiscard]]
@@ -29,7 +30,10 @@ namespace arvek
 
     private:
         SceneContext context_;
+
         std::unique_ptr<Scene> activeScene_;
         std::unique_ptr<Scene> pendingScene_;
+
+        bool shuttingDown_{ false };
     };
 }
