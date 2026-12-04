@@ -1,28 +1,27 @@
 #pragma once
 
+#include <arvek/rendering/render_commands.h>
+#include <arvek/rendering/render_context.h>
+
 #include <cstddef>
 #include <vector>
+#include <cstdint>
 
 namespace arvek
 {
-    struct ColoredQuadCommand
-    {
-        float x{ 0.0f };
-        float y{ 0.0f };
-
-        float width{ 1.0f };
-        float height{ 1.0f };
-
-        float red{ 1.0f };
-        float green{ 1.0f };
-        float blue{ 1.0f };
-        float alpha{ 1.0f };
-    };
-
     class RenderSubmissionQueue final
     {
     public:
+        // Existing internal submission API.
         void submit(const ColoredQuadCommand& command);
+
+        // Submit through a frame-scoped context.
+        void submit(const ColoredQuadCommand& command, std::uint64_t frameId);
+
+        [[nodiscard]]
+        RenderContext beginFrame();
+
+        void endFrame() noexcept;
 
         void clear() noexcept;
 
@@ -37,5 +36,8 @@ namespace arvek
 
     private:
         std::vector<ColoredQuadCommand> commands_;
+
+        std::uint64_t frameId_{ 0 };
+        bool frameActive_{ false };
     };
 }

@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <stdexcept>
+#include <limits>
 
 namespace arvek
 {
@@ -25,6 +26,50 @@ namespace arvek
         }
 
         commands_.push_back(command);
+    }
+
+    void RenderSubmissionQueue::submit(
+        const ColoredQuadCommand& command,
+        std::uint64_t frameId)
+    {
+        if (!frameActive_ || frameId != frameId_)
+        {
+            throw std::logic_error(
+                "RenderContext is not valid for this frame!"
+            );
+        }
+
+        submit(command);
+    }
+
+    RenderContext RenderSubmissionQueue::beginFrame()
+    {
+        if (frameActive_)
+        {
+            throw std::logic_error(
+                "A rendering frame is already active!"
+            );
+        }
+
+        if (frameId_ == std::numeric_limits<std::uint64_t>::max())
+        {
+            throw std::overflow_error(
+                "Render frame generation exhausted!"
+            );
+        }
+
+        // Discard submissions from the previous frame.
+        commands_.clear();
+
+        ++frameId_;
+        frameActive_ = true;
+
+        return RenderContext(*this, frameId_);
+    }
+
+    void RenderSubmissionQueue::endFrame() noexcept
+    {
+        frameActive_ = false;
     }
 
     void RenderSubmissionQueue::clear() noexcept

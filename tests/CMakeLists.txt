@@ -774,3 +774,23 @@ add_test(
     NAME ArvekRenderSubmissionQueueTest
     COMMAND ArvekRenderSubmissionQueueTest
 )
+
+# ArvekRenderContextTest
+add_executable(ArvekRenderContextTest
+    render_context_test.cpp
+)
+
+target_link_libraries(ArvekRenderContextTest
+    PRIVATE
+        ArvekEngine
+)
+
+target_include_directories(ArvekRenderContextTest
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/engine/src/rendering
+)
+
+add_test(
+    NAME ArvekRenderContextTest
+    COMMAND ArvekRenderContextTest
+)

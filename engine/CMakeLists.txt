@@ -33,6 +33,7 @@ add_library(ArvekEngine STATIC
     src/core/application_startup_context.cpp
     src/core/scene_context.cpp
     src/rendering/render_submission_queue.cpp
+    src/rendering/render_context.cpp
 )
 
 add_library(Arvek::Engine ALIAS ArvekEngine)
