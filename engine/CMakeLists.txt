@@ -34,6 +34,7 @@ add_library(ArvekEngine STATIC
     src/core/scene_context.cpp
     src/rendering/render_submission_queue.cpp
     src/rendering/render_context.cpp
+    src/rendering/quad_geometry.cpp
 )
 
 add_library(Arvek::Engine ALIAS ArvekEngine)

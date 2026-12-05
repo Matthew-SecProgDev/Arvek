@@ -795,3 +795,23 @@ add_test(
     NAME ArvekRenderContextTest
     COMMAND ArvekRenderContextTest
 )
+
+# ArvekQuadGeometryTest
+add_executable(ArvekQuadGeometryTest
+    quad_geometry_test.cpp
+)
+
+target_link_libraries(ArvekQuadGeometryTest
+    PRIVATE
+        ArvekEngine
+)
+
+target_include_directories(ArvekQuadGeometryTest
+    PRIVATE
+        ${PROJECT_SOURCE_DIR}/engine/src/rendering
+)
+
+add_test(
+    NAME ArvekQuadGeometryTest
+    COMMAND ArvekQuadGeometryTest
+)
